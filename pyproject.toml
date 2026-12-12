@@ -1,0 +1,28 @@
+[project]
+name = "aircraft-marshalling-recognition"
+version = "0.1.0"
+description = "Reconhecimento de sinais de balizamento de aeronaves com MediaPipe e modelos temporais"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "gradio",
+    "ipykernel",
+    "jupyterlab",
+    "matplotlib",
+    "mediapipe",
+    "numpy",
+    "opencv-python",
+    "scikit-learn",
+    "torch",
+]
+
+[tool.uv]
+package = false
+
+# No Linux, o torch do PyPI vem com CUDA (vários GB). Os modelos são pequenos: usar a versão CPU.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
