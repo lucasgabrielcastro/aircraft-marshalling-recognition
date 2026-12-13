@@ -7,6 +7,7 @@ Usa o mesmo src/features.py do dataset (pontos do MediaPipe, janela de 40 quadro
 e o modelo salvo pelo notebook em pesos/final.pt.
 """
 
+import base64
 import sys
 import time
 from collections import deque
@@ -157,6 +158,40 @@ def bars_html(probs):
     return f'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">{"".join(cards)}</div>'
 
 
+GIFS = ROOT / "app" / "gifs"   # gerados por scripts/gera_gifs.py
+
+
+def gif_html(classe):
+    """Parte fixa do cartão: o GIF do gesto e o nome. Desenhada uma vez, pro GIF não reiniciar."""
+    path = GIFS / f"{classe.lower().replace(' ', '_')}.gif"
+    if classe == "neutro" or not path.exists():
+        imagem = ('<div style="aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;'
+                  'background:#f1f5f9;border-radius:6px;font-size:13px;color:#475569;text-align:center">'
+                  'parado,<br>braços abaixados</div>')
+    else:
+        b64 = base64.b64encode(path.read_bytes()).decode()
+        imagem = f'<img src="data:image/gif;base64,{b64}" style="width:100%;border-radius:6px;display:block">'
+    return f'{imagem}<div style="text-align:center;font-weight:600;margin-top:4px">{COMANDOS[classe]}</div>'
+
+
+def card_bar_html(p, destaque):
+    """Parte que muda a cada quadro: a barra de probabilidade, verde no gesto reconhecido."""
+    cor = "#16a34a" if destaque else "#94a3b8"
+    return (f'<div style="border-radius:6px;padding:4px 6px;{"background:#dcfce7;" if destaque else ""}">'
+            f'<div style="text-align:center;font-size:14px;{"font-weight:700;" if destaque else ""}">{p:.0%}</div>'
+            f'<div style="background:#e2e8f0;border-radius:4px;height:8px">'
+            f'<div style="background:{cor};width:{p * 100:.0f}%;height:8px;border-radius:4px"></div></div></div>')
+
+
+def cards_update(probs):
+    """Uma barra por classe; destaca o comando decidido (nenhum destaque se o modelo não tiver certeza)."""
+    if probs is None:
+        return [""] * len(CLASSES)
+    comando, top = decide(probs)
+    return [card_bar_html(p, k == top and (comando != COMANDOS["neutro"] or CLASSES[k] == "neutro"))
+            for k, p in enumerate(probs)]
+
+
 def draw_points(frame_bgr, points):
     if points is None or np.isnan(points[:N_POSE]).any():
         return
@@ -183,7 +218,7 @@ class Session:
 
 def on_frame(frame_rgb, session):
     if frame_rgb is None:
-        return None, None, "", session
+        return None, "", session, *cards_update(None)
     if session is None:
         session = Session()
 
@@ -208,10 +243,10 @@ def on_frame(frame_rgb, session):
     medidas = (f"chegam {fps:.0f} quadros/s (o modelo foi treinado a 20) · "
                f"MediaPipe {np.mean(session.mediapipe_ms):.0f} ms/quadro · webcam {w}×{h}")
     if not session.history:
-        return view, None, f"### Preparando: {session.window.seconds():.1f} de 2,0 s\n{medidas}", session
+        return view, f"### Preparando: {session.window.seconds():.1f} de 2,0 s\n{medidas}", session, *cards_update(None)
     probs = np.mean(session.history, axis=0)
     comando, _ = decide(probs)
-    return view, bars_html(probs), f"## {comando}\n{medidas}", session
+    return view, f"## {comando}\n{medidas}", session, *cards_update(probs)
 
 
 def on_video(path):
@@ -271,8 +306,14 @@ with gr.Blocks(title="Balizador de aeronaves") as demo:
             # JPEG: o padrão (WebP) leva ~90 ms por quadro pra codificar; o JPEG, ~4 ms
             annotated = gr.Image(label="Pontos do MediaPipe", format="jpeg")
         status = gr.Markdown()
-        probs = gr.HTML()
-        webcam.stream(on_frame, [webcam, session], [annotated, probs, status, session],
+        # colinha: um cartão por classe, com o GIF (fixo) e a barra de probabilidade (atualizada)
+        bars = []
+        with gr.Row(equal_height=True):
+            for classe in CLASSES:
+                with gr.Column(min_width=110):
+                    gr.HTML(gif_html(classe))
+                    bars.append(gr.HTML())
+        webcam.stream(on_frame, [webcam, session], [annotated, status, session, *bars],
                       stream_every=0.05, time_limit=None, show_progress="hidden")
     with gr.Tab("Enviar vídeo"):
         video = gr.Video(sources=["upload"], label="Vídeo (sem espelho)")
