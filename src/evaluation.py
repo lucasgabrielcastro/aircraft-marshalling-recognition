@@ -55,6 +55,8 @@ def plot_confusion_matrices(results, classes, normalize="true"):
                                                 display_labels=classes, normalize=normalize, cmap="Blues",
                                                 values_format=".2f", ax=ax, colorbar=False)
         ax.set_title(f"{name}\nF1 macro {r['F1 macro']:.3f}")
+        ax.set_xlabel("previsto")
+        ax.set_ylabel("real")
         ax.tick_params(axis="x", rotation=45)
     plt.tight_layout()
     plt.show()
