@@ -66,19 +66,22 @@ def mirror(x, num_coords, permutation):
 
 class KeypointAugmentation:
     # label_swap: classes que trocam quando espelha (vire à esquerda <-> vire à direita)
+    # no_mirror: classes que não podem ser espelhadas (gesto feito sempre com o mesmo braço)
     # passar None desliga a transformação
-    def __init__(self, num_coords, permutation=None, label_swap=None, mirror_p=0.5,
+    def __init__(self, num_coords, permutation=None, label_swap=None, mirror_p=0.5, no_mirror=(),
                  noise_std=0.01, scale_range=(0.9, 1.1), speed_range=(0.8, 1.25)):
         self.num_coords = num_coords
         self.permutation = permutation
         self.label_swap = label_swap or {}
+        self.no_mirror = set(no_mirror)
         self.mirror_p = mirror_p
         self.noise_std = noise_std
         self.scale_range = scale_range
         self.speed_range = speed_range
 
     def __call__(self, x, y):
-        if self.permutation is not None and torch.rand(1).item() < self.mirror_p:
+        espelhar = torch.rand(1).item() < self.mirror_p
+        if self.permutation is not None and espelhar and int(y) not in self.no_mirror:
             x = mirror(x, self.num_coords, self.permutation)
             y = self.label_swap.get(int(y), int(y))
         if self.speed_range is not None:
