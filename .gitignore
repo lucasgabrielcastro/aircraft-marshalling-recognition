@@ -231,3 +231,6 @@ runs/
 *.zip
 *.task
 *.part
+
+# macOS
+.DS_Store

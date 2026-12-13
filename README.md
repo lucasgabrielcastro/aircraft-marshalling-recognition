@@ -92,8 +92,38 @@ uv run python scripts/extract_landmarks.py --workers 8
 
 Salva um `.npy` por vídeo em `data/landmarks/`. O notebook roda esses dois scripts sozinho se faltar algum arquivo, e monta o `data/dataset.npz` a partir deles.
 
-### 4. Abrir o notebook
+### 4. Rodar o notebook (dataset e treino)
 
 ```bash
 uv run jupyter lab
+```
+
+Abra `notebooks/projeto.ipynb` e rode todas as células (*Run → Run All Cells*). O notebook extrai os pontos (se ainda não foram extraídos), monta o `data/dataset.npz`, treina e compara os modelos e salva os pesos em `pesos/`. O modelo escolhido vai para `pesos/final.pt`, que é o arquivo que a interface usa. Num MacBook com Apple Silicon, o notebook inteiro leva uns 20 minutos.
+
+### 5. Abrir a interface
+
+Precisa do `pesos/final.pt` (passo 4).
+
+```bash
+uv run python app/app.py
+```
+
+Abra **http://127.0.0.1:7860** no navegador e permita o acesso à câmera. No macOS, na primeira vez, o sistema pede permissão de câmera para o terminal ou o VS Code.
+
+- **Webcam ao vivo:** clique para começar a gravar. A tela mostra a webcam e os pontos do MediaPipe lado a lado, o comando reconhecido e, embaixo, um cartão por gesto com uma animação de como fazer o gesto e a probabilidade. O cartão do comando reconhecido fica verde.
+- **Enviar vídeo:** envie um vídeo (sem espelho) e clique em *Reconhecer*. Sai a lista de trechos com o comando reconhecido em cada um.
+
+Para reconhecer bem:
+
+- fique a uns 2 metros da câmera, da cintura para cima, com os dois braços inteiros na imagem;
+- repita o gesto de forma contínua por alguns segundos, no ritmo das animações (o modelo olha os últimos 2 s);
+- a tela é espelhada como um espelho, mas o modelo recebe a imagem sem espelho, como no NATOPS: faça o gesto como ele aparece na animação;
+- abaixo de 60% de confiança, ou com a pessoa parada, a interface mostra "Nenhum comando";
+- a linha embaixo do comando mostra quantos quadros por segundo chegam ao modelo (ele foi treinado a 20).
+
+### Outros scripts
+
+```bash
+uv run python scripts/testa_features.py   # confere que a interface monta a mesma janela que o dataset
+uv run python scripts/gera_gifs.py        # gera de novo as animações dos gestos em app/gifs/
 ```
