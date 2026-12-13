@@ -55,6 +55,19 @@ O passo a passo, com os gráficos, está nas seções 1 a 3 do `notebooks/projet
 
 Funciona em macOS (Apple Silicon), Windows e Linux. O ambiente é gerenciado pelo [uv](https://docs.astral.sh/uv/), que instala o Python 3.12 e as versões exatas das bibliotecas (`uv.lock`).
 
+### Jeito rápido: só a interface
+
+Os pesos do modelo treinado já estão no repositório (`pesos/`), então dá pra abrir a interface sem baixar o dataset nem rodar o notebook. Com o uv instalado (passo 1 abaixo):
+
+```bash
+git clone https://github.com/lucasgabrielcastro/aircraft-marshalling-recognition.git
+cd aircraft-marshalling-recognition
+git switch feat/interface
+uv run python app/app.py
+```
+
+O `uv run` cria o ambiente sozinho na primeira vez. Na primeira execução, o app também baixa os modelos do MediaPipe (precisa de internet). Depois, abra **http://127.0.0.1:7860** (detalhes no passo 5).
+
 ### 1. Instalar o uv
 
 - macOS e Linux:
