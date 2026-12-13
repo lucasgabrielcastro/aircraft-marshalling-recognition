@@ -78,6 +78,9 @@ class GestureTransformer(nn.Module):
         super().__init__()
         assert pooling in ("cls", "mean")
         self.pooling = pooling
+        # guardado no checkpoint pra conseguir montar o mesmo modelo na interface
+        self.config = {"d_model": d_model, "num_heads": num_heads, "num_layers": num_layers, "d_ff": d_ff,
+                       "dropout": dropout, "pooling": pooling}
         self.input_proj = nn.Linear(num_inputs, d_model)
         if pooling == "cls":
             self.cls_token = nn.Parameter(torch.zeros(1, 1, d_model))
@@ -108,3 +111,24 @@ class GestureTransformer(nn.Module):
 
 def count_parameters(model):
     return sum(p.numel() for p in model.parameters())
+
+
+def load_transformer(path, device="cpu"):
+    # carrega o checkpoint salvo no notebook (pesos/final.pt) -> (modelo em eval, checkpoint)
+    # o checkpoint tem: tipo, state_dict, T, F, classes, mean, std e config
+    ckpt = torch.load(path, map_location=device, weights_only=True)
+    assert ckpt["tipo"] == "transformer", f"esse checkpoint é de um modelo {ckpt['tipo']}"
+    model = GestureTransformer(ckpt["F"], len(ckpt["classes"]), max_length=ckpt["T"], **ckpt.get("config", {}))
+    model.load_state_dict(ckpt["state_dict"])
+    return model.to(device).eval(), ckpt
+
+
+def predict_window(model, ckpt, window):
+    # window: [T, F] com os pontos do features.py (normalizados pelos ombros, ainda sem padronizar)
+    # devolve as probabilidades de cada classe, na ordem de ckpt["classes"]
+    device = next(model.parameters()).device
+    x = torch.as_tensor(window, dtype=torch.float32)
+    assert x.shape == (ckpt["T"], ckpt["F"]), f"esperado [{ckpt['T']}, {ckpt['F']}], veio {list(x.shape)}"
+    x = (x - ckpt["mean"]) / ckpt["std"]   # mesma padronização do treino
+    with torch.no_grad():
+        return model(x.unsqueeze(0).to(device))[0].softmax(dim=0).cpu()
