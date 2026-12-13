@@ -104,6 +104,25 @@ def decide(probs):
     return COMANDOS[CLASSES[top]], top
 
 
+def bars_html(probs):
+    """Probabilidades em grade de 3 colunas; a classe mais provável fica destacada."""
+    if probs is None:
+        return ""
+    top = int(np.argmax(probs))
+    cards = []
+    for k, (classe, p) in enumerate(zip(CLASSES, probs)):
+        cor = "#16a34a" if k == top else "#64748b"
+        cards.append(
+            f'<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;'
+            f'{"outline:2px solid " + cor + ";" if k == top else ""}">'
+            f'<div style="display:flex;justify-content:space-between;font-size:15px">'
+            f'<span>{COMANDOS[classe]}</span><b>{p:.0%}</b></div>'
+            f'<div style="background:#e2e8f0;border-radius:4px;height:10px;margin-top:6px">'
+            f'<div style="background:{cor};width:{p * 100:.0f}%;height:10px;border-radius:4px"></div></div></div>'
+        )
+    return f'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">{"".join(cards)}</div>'
+
+
 def draw_points(frame_bgr, points):
     if points is None or np.isnan(points[:N_POSE]).any():
         return
@@ -153,7 +172,7 @@ def on_frame(frame_rgb, session):
     probs = np.mean(session.history, axis=0)
     comando, _ = decide(probs)
     status = f"## {comando}\n{fps:.0f} quadros/s (o modelo foi treinado a 20)"
-    return view, {COMANDOS[c]: float(p) for c, p in zip(CLASSES, probs)}, status, session
+    return view, bars_html(probs), status, session
 
 
 def on_video(path):
@@ -195,8 +214,7 @@ def on_video(path):
             trechos.append([t, t, comando])
     linhas = ["| de | até | comando |", "|---|---|---|"]
     linhas += [f"| {a:.1f} s | {b:.1f} s | {c} |" for a, b, c in trechos]
-    media = np.mean(all_probs, axis=0)
-    return {COMANDOS[c]: float(p) for c, p in zip(CLASSES, media)}, "\n".join(linhas)
+    return bars_html(np.mean(all_probs, axis=0)), "\n".join(linhas)
 
 
 with gr.Blocks(title="Balizador de aeronaves") as demo:
@@ -207,21 +225,18 @@ with gr.Blocks(title="Balizador de aeronaves") as demo:
     )
     with gr.Tab("Webcam ao vivo"):
         session = gr.State(None)
-        with gr.Row():
+        with gr.Row(equal_height=True):
             webcam = gr.Image(sources=["webcam"], streaming=True, type="numpy", label="Webcam",
                               webcam_options=gr.WebcamOptions(mirror=True))
-            with gr.Column():
-                status = gr.Markdown()
-                probs = gr.Label(num_top_classes=len(CLASSES), label="Probabilidades")
-        annotated = gr.Image(label="Pontos do MediaPipe")
+            annotated = gr.Image(label="Pontos do MediaPipe")
+        status = gr.Markdown()
+        probs = gr.HTML()
         webcam.stream(on_frame, [webcam, session], [annotated, probs, status, session],
-                      stream_every=0.05, time_limit=None)
+                      stream_every=0.05, time_limit=None, show_progress="hidden")
     with gr.Tab("Enviar vídeo"):
-        with gr.Row():
-            video = gr.Video(sources=["upload"], label="Vídeo (sem espelho)")
-            with gr.Column():
-                video_probs = gr.Label(num_top_classes=len(CLASSES), label="Média no vídeo")
-                video_timeline = gr.Markdown()
+        video = gr.Video(sources=["upload"], label="Vídeo (sem espelho)")
+        video_probs = gr.HTML()
+        video_timeline = gr.Markdown()
         gr.Button("Reconhecer", variant="primary").click(on_video, video, [video_probs, video_timeline])
 
 
