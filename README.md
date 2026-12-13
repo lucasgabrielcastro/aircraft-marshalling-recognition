@@ -51,6 +51,20 @@ Por **pessoa**, pra que o teste meça o desempenho em gente que o modelo nunca v
 
 O passo a passo, com os gráficos, está nas seções 1 a 3 do `notebooks/projeto.ipynb`.
 
+## Resultados
+
+Quatro modelos com a mesma entrada `[40, 150]` e o mesmo laço de treino (Adam, early stopping pela perda de validação): MLP (baseline sem tempo), GRU, LSTM e Transformer encoder. No teste (pessoas 2, 9 e 14, 420 janelas, 60 por classe), numa execução com seed 42:
+
+| modelo | acurácia no teste | F1 macro no teste | F1 macro na validação | parâmetros |
+|---|---|---|---|---|
+| MLP (baseline) | 95,5% | 0,955 | 0,995 | 776.839 |
+| GRU | 98,8% | 0,988 | 0,995 | 108.423 |
+| **LSTM (modelo final)** | 98,6% | 0,986 | 1,000 | 144.263 |
+| Transformer | 100,0% | 1,000 | 1,000 | 110.727 |
+| LSTM + augmentation | 96,0% | 0,960 | 0,964 | 144.263 |
+
+O modelo final é escolhido só pela validação. LSTM e Transformer empatam ali, e o desempate é pela simplicidade: fica a LSTM. O augmentation piorou a LSTM na validação e não entrou no modelo final. A análise completa, as matrizes de confusão e os casos de falha estão nas seções 6 a 8 do notebook.
+
 ## Como rodar
 
 Funciona em macOS (Apple Silicon), Windows e Linux. O ambiente é gerenciado pelo [uv](https://docs.astral.sh/uv/), que instala o Python 3.12 e as versões exatas das bibliotecas (`uv.lock`).
