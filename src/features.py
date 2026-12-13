@@ -9,8 +9,32 @@ Cada quadro vira 75 pontos (x, y):
     54-74  mão direita (21 pontos)
 
 Quando a mão não é detectada no quadro, os 21 pontos dela ficam zerados.
+
+Como usar na interface (webcam ou vídeo enviado):
+
+    extractor = LandmarkExtractor()
+    buffer = SequenceBuffer()                       # guarda os últimos 40 quadros
+    ckpt = torch.load("pesos/final.pt", weights_only=True)
+
+    for frame_bgr, t_ms in frames:                  # quadros em ordem, com o tempo em ms
+        buffer.add(extractor(frame_bgr, t_ms))
+        if buffer.ready():
+            x = buffer.window()                                     # [40, 150]
+            x = (torch.from_numpy(x) - ckpt["mean"]) / ckpt["std"]  # mesma padronização do treino
+            probs = model(x[None]).softmax(-1)[0]                   # [7], na ordem de ckpt["classes"]
+
+Três cuidados pra demo dar o mesmo resultado do teste:
+- **20 quadros por segundo.** O NATOPS é 20 FPS, então 40 quadros = 2 s. A webcam costuma
+  mandar 30 FPS; aí a janela vira 1,3 s e o gesto parece mais rápido. Pule quadros pra
+  ficar perto de 20 por segundo (ver `FrameRateLimiter`).
+- **Imagem sem espelho.** O NATOPS não é espelhado. Se a webcam vier espelhada (o Gradio
+  espelha por padrão), a esquerda e a direita da pessoa trocam e Turn Left vira Turn Right.
+  Desespelhe com `cv2.flip(frame, 1)` ou use `mirror_webcam=False`.
+- **Um LandmarkExtractor por vídeo/sessão de webcam**, com o tempo sempre crescente: o
+  MediaPipe acompanha a pessoa de um quadro pro outro.
 """
 
+from collections import deque
 from pathlib import Path
 
 import cv2
@@ -131,6 +155,41 @@ def extract_video(path):
         cap.release()
         extractor.close()
     return np.stack(frames)
+
+
+class SequenceBuffer:
+    """Guarda os pontos dos últimos t quadros (em pixels) e devolve a janela normalizada pro modelo."""
+
+    def __init__(self, t=40):
+        self.frames = deque(maxlen=t)
+
+    def add(self, points):
+        self.frames.append(points)
+
+    def ready(self):
+        return len(self.frames) == self.frames.maxlen
+
+    def window(self):
+        """[t, 150], igual a uma linha do X do dataset.npz (antes da padronização)."""
+        return normalize(np.stack(self.frames))
+
+    def clear(self):
+        self.frames.clear()
+
+
+class FrameRateLimiter:
+    """Deixa passar no máximo `fps` quadros por segundo, pra webcam ficar no ritmo do NATOPS (20 FPS)."""
+
+    def __init__(self, fps=20):
+        self.interval_ms = 1000 / fps
+        self.next_ms = None
+
+    def __call__(self, t_ms):
+        if self.next_ms is not None and t_ms < self.next_ms:
+            return False
+        # agenda o próximo a partir do horário previsto, pra não ir atrasando aos poucos
+        self.next_ms = t_ms + self.interval_ms if self.next_ms is None or t_ms - self.next_ms > self.interval_ms else self.next_ms + self.interval_ms
+        return True
 
 
 def normalize(points):
