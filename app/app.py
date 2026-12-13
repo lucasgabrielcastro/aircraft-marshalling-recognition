@@ -21,7 +21,7 @@ import torch.nn as nn
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.features import N_POSE, FrameRateLimiter, LandmarkExtractor, SequenceBuffer  # noqa: E402
+from src.features import N_POSE, FrameRateLimiter, LandmarkExtractor, normalize  # noqa: E402
 from src.transformer import load_transformer  # noqa: E402
 
 PESOS = ROOT / "pesos" / "final.pt"
@@ -96,6 +96,40 @@ def predict(window):
         return MODEL(x[None].float()).softmax(-1)[0].numpy()
 
 
+class TimedWindow:
+    """Janela de T quadros cobrindo sempre T x 50 ms (2 s), como no NATOPS a 20 FPS.
+
+    Se os quadros chegam mais devagar que 20 por segundo, cada um dos T instantes da janela
+    usa o quadro recebido mais próximo no tempo; assim o gesto não parece mais lento pro modelo.
+    A 20 FPS exatos, dá a mesma janela do SequenceBuffer do src/features.py.
+    """
+
+    def __init__(self, t=40, step_ms=50):
+        self.t, self.step_ms = t, step_ms
+        self.times, self.frames = deque(), deque()
+
+    def add(self, t_ms, points):
+        self.times.append(t_ms)
+        self.frames.append(points)
+        # guarda só o necessário pra cobrir a janela (mais um quadro antes dela)
+        while len(self.times) > 2 and self.times[1] <= t_ms - (self.t - 1) * self.step_ms:
+            self.times.popleft()
+            self.frames.popleft()
+
+    def seconds(self):
+        return (self.times[-1] - self.times[0]) / 1000 if self.times else 0.0
+
+    def ready(self):
+        return self.times and self.times[-1] - self.times[0] >= (self.t - 1) * self.step_ms - self.step_ms / 2
+
+    def window(self):
+        """[T, 150] normalizado, igual a uma linha do X do dataset.npz (antes da padronização)."""
+        times = np.array(self.times)
+        targets = times[-1] - self.step_ms * np.arange(self.t - 1, -1, -1)
+        nearest = np.abs(times[None, :] - targets[:, None]).argmin(axis=1)
+        return normalize(np.stack([self.frames[i] for i in nearest]))
+
+
 def decide(probs):
     """Comando mostrado na tela: o mais provável, ou nenhum se o modelo não tiver certeza."""
     top = int(probs.argmax())
@@ -138,12 +172,13 @@ class Session:
 
     def __init__(self):
         self.extractor = LandmarkExtractor()
-        self.buffer = SequenceBuffer(CKPT["T"])
+        self.window = TimedWindow(CKPT["T"])
         self.limiter = FrameRateLimiter(20)
         self.history = deque(maxlen=SUAVIZACAO)
         self.start = time.monotonic()
         self.points = None
-        self.times = deque(maxlen=20)   # pra medir os quadros por segundo que chegam ao modelo
+        self.arrivals = deque(maxlen=20)      # horário de chegada dos quadros, pra medir quadros/s
+        self.mediapipe_ms = deque(maxlen=20)  # tempo do MediaPipe por quadro
 
 
 def on_frame(frame_rgb, session):
@@ -155,24 +190,28 @@ def on_frame(frame_rgb, session):
     # o Gradio manda o quadro espelhado (como a pessoa se vê na tela); o modelo treinou sem espelho
     frame_bgr = cv2.flip(cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR), 1)
     t_ms = (time.monotonic() - session.start) * 1000
+    session.arrivals.append(t_ms)
     if session.limiter(t_ms):
+        t0 = time.perf_counter()
         session.points = session.extractor(frame_bgr, t_ms)
-        session.buffer.add(session.points)
-        session.times.append(t_ms)
-        if session.buffer.ready():
-            session.history.append(predict(session.buffer.window()))
+        session.mediapipe_ms.append((time.perf_counter() - t0) * 1000)
+        session.window.add(t_ms, session.points)
+        if session.window.ready():
+            session.history.append(predict(session.window.window()))
 
     draw_points(frame_bgr, session.points)
     view = cv2.cvtColor(cv2.flip(frame_bgr, 1), cv2.COLOR_BGR2RGB)   # de volta ao espelho, só pra tela
 
-    fps = (len(session.times) - 1) * 1000 / (session.times[-1] - session.times[0]) if len(session.times) > 1 else 0
+    a = session.arrivals
+    fps = (len(a) - 1) * 1000 / (a[-1] - a[0]) if len(a) > 1 and a[-1] > a[0] else 0
+    h, w = frame_rgb.shape[:2]
+    medidas = (f"chegam {fps:.0f} quadros/s (o modelo foi treinado a 20) · "
+               f"MediaPipe {np.mean(session.mediapipe_ms):.0f} ms/quadro · webcam {w}×{h}")
     if not session.history:
-        status = f"### Preparando: {len(session.buffer.frames)}/{CKPT['T']} quadros\n{fps:.0f} quadros/s"
-        return view, None, status, session
+        return view, None, f"### Preparando: {session.window.seconds():.1f} de 2,0 s\n{medidas}", session
     probs = np.mean(session.history, axis=0)
     comando, _ = decide(probs)
-    status = f"## {comando}\n{fps:.0f} quadros/s (o modelo foi treinado a 20)"
-    return view, bars_html(probs), status, session
+    return view, bars_html(probs), f"## {comando}\n{medidas}", session
 
 
 def on_video(path):
@@ -181,7 +220,7 @@ def on_video(path):
         return None, ""
     cap = cv2.VideoCapture(path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
-    extractor, buffer, limiter = LandmarkExtractor(), SequenceBuffer(CKPT["T"]), FrameRateLimiter(20)
+    extractor, buffer, limiter = LandmarkExtractor(), TimedWindow(CKPT["T"]), FrameRateLimiter(20)
     history, timeline, all_probs = deque(maxlen=SUAVIZACAO), [], []
     i = 0
     try:
@@ -193,7 +232,7 @@ def on_video(path):
             i += 1
             if not limiter(t_ms):
                 continue
-            buffer.add(extractor(frame, t_ms))
+            buffer.add(t_ms, extractor(frame, t_ms))
             if buffer.ready():
                 history.append(predict(buffer.window()))
                 probs = np.mean(history, axis=0)
@@ -227,8 +266,10 @@ with gr.Blocks(title="Balizador de aeronaves") as demo:
         session = gr.State(None)
         with gr.Row(equal_height=True):
             webcam = gr.Image(sources=["webcam"], streaming=True, type="numpy", label="Webcam",
-                              webcam_options=gr.WebcamOptions(mirror=True))
-            annotated = gr.Image(label="Pontos do MediaPipe")
+                              webcam_options=gr.WebcamOptions(mirror=True, constraints={
+                                  "video": {"width": {"ideal": 640}, "height": {"ideal": 480}}}))
+            # JPEG: o padrão (WebP) leva ~90 ms por quadro pra codificar; o JPEG, ~4 ms
+            annotated = gr.Image(label="Pontos do MediaPipe", format="jpeg")
         status = gr.Markdown()
         probs = gr.HTML()
         webcam.stream(on_frame, [webcam, session], [annotated, probs, status, session],
