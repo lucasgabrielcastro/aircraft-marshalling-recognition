@@ -57,7 +57,7 @@ Funciona em macOS (Apple Silicon), Windows e Linux. O ambiente é gerenciado pel
 
 ### Jeito rápido: só a interface
 
-Os pesos do modelo treinado já estão no repositório (`pesos/`), então dá pra abrir a interface sem baixar o dataset nem rodar o notebook. Com o uv instalado (passo 1 abaixo):
+Os pesos dos modelos treinados já estão no repositório (`pesos/`), então dá pra abrir a interface sem baixar o dataset nem rodar o notebook. Com o uv instalado (passo 1 abaixo):
 
 ```bash
 git clone https://github.com/lucasgabrielcastro/aircraft-marshalling-recognition.git
@@ -111,11 +111,11 @@ Salva um `.npy` por vídeo em `data/landmarks/`. O notebook roda esses dois scri
 uv run jupyter lab
 ```
 
-Abra `notebooks/projeto.ipynb` e rode todas as células (*Run → Run All Cells*). O notebook extrai os pontos (se ainda não foram extraídos), monta o `data/dataset.npz`, treina e compara os modelos e salva os pesos em `pesos/`. O modelo escolhido vai para `pesos/final.pt`, que é o arquivo que a interface usa. Num MacBook com Apple Silicon, o notebook inteiro leva uns 20 minutos.
+Abra `notebooks/projeto.ipynb` e rode todas as células (*Run → Run All Cells*). O notebook extrai os pontos (se ainda não foram extraídos), monta o `data/dataset.npz`, treina e compara os modelos e salva os pesos em `pesos/`. Os pesos do MLP, da GRU e da LSTM vão para `pesos/mlp.pt`, `gru.pt` e `lstm.pt`, e o modelo final escolhido pelo notebook (hoje o Transformer) vai para `pesos/final.pt`. Num MacBook com Apple Silicon, o notebook inteiro leva uns 20 minutos.
 
 ### 5. Abrir a interface
 
-Precisa do `pesos/final.pt` (passo 4).
+Compara dois modelos ao vivo: a LSTM (`pesos/lstm.pt`, em laranja) e o Transformer (`pesos/transformer.pt`, em roxo). Os dois arquivos já estão no repositório. Depois de rodar o notebook, o `lstm.pt` é o do seu treino; o notebook não grava um `transformer.pt` separado, mas o Transformer treinado fica no `final.pt`, e dá pra copiar esse arquivo por cima do `transformer.pt`.
 
 ```bash
 uv run python app/app.py
@@ -123,16 +123,16 @@ uv run python app/app.py
 
 Abra **http://127.0.0.1:7860** no navegador e permita o acesso à câmera. No macOS, na primeira vez, o sistema pede permissão de câmera para o terminal ou o VS Code.
 
-- **Webcam ao vivo:** clique para começar a gravar. A tela mostra a webcam e os pontos do MediaPipe lado a lado, o comando reconhecido e, embaixo, um cartão por gesto com uma animação de como fazer o gesto e a probabilidade. O cartão do comando reconhecido fica verde.
-- **Enviar vídeo:** envie um vídeo (sem espelho) e clique em *Reconhecer*. Sai a lista de trechos com o comando reconhecido em cada um.
+- **Webcam ao vivo:** clique para começar a gravar. A tela mostra a webcam e os pontos do MediaPipe lado a lado, o comando reconhecido por cada modelo e, embaixo, um cartão por gesto com uma animação de como fazer o gesto e as barras de probabilidade dos dois modelos sobrepostas (laranja = LSTM, roxo = Transformer). O cartão escolhido por cada modelo ganha um contorno na cor dele.
+- **Enviar vídeo:** envie um vídeo (sem espelho) e clique em *Reconhecer*. Sai a lista de trechos com o comando reconhecido por cada modelo em cada um.
 
 Para reconhecer bem:
 
 - fique a uns 2 metros da câmera, da cintura para cima, com os dois braços inteiros na imagem;
-- repita o gesto de forma contínua por alguns segundos, no ritmo das animações (o modelo olha os últimos 2 s);
-- a tela é espelhada como um espelho, mas o modelo recebe a imagem sem espelho, como no NATOPS: faça o gesto como ele aparece na animação;
+- repita o gesto de forma contínua por alguns segundos, no ritmo das animações (os modelos olham os últimos 2 s);
+- a tela é espelhada como um espelho, mas os modelos recebem a imagem sem espelho, como no NATOPS: faça o gesto como ele aparece na animação;
 - abaixo de 60% de confiança, ou com a pessoa parada, a interface mostra "Nenhum comando";
-- a linha embaixo do comando mostra quantos quadros por segundo chegam ao modelo (ele foi treinado a 20).
+- a linha embaixo dos comandos mostra quantos quadros por segundo chegam aos modelos (eles foram treinados a 20).
 
 ### Outros scripts
 

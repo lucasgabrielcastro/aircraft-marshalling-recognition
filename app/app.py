@@ -4,7 +4,7 @@ Uso (na raiz do projeto): uv run python app/app.py
 Abre em http://127.0.0.1:7860
 
 Usa o mesmo src/features.py do dataset (pontos do MediaPipe, janela de 40 quadros a 20 FPS)
-e o modelo salvo pelo notebook em pesos/final.pt.
+e dois modelos salvos em pesos/: lstm.pt (gravado pelo notebook) e transformer.pt.
 """
 
 import base64
@@ -25,7 +25,6 @@ sys.path.insert(0, str(ROOT))
 from src.features import N_POSE, FrameRateLimiter, LandmarkExtractor, normalize  # noqa: E402
 from src.transformer import load_transformer  # noqa: E402
 
-PESOS = ROOT / "pesos" / "final.pt"
 SUAVIZACAO = 5   # média das últimas 5 previsões (0,25 s a 20 FPS)
 LIMIAR = 0.6     # abaixo disso, "nenhum comando"
 
@@ -90,7 +89,8 @@ NOMES = {"lstm": "LSTM", "transformer": "Transformer", "gru": "GRU", "mlp": "MLP
 
 # os dois modelos comparados na interface: recebem a mesma janela, cada um com sua cor
 MODELOS = []
-for arquivo, cor in [("final.pt", "#f97316"), ("transformer.pt", "#8b5cf6")]:   # laranja, roxo
+# lstm.pt e não final.pt: o final.pt é o modelo escolhido pelo notebook, que pode mudar de um treino pro outro
+for arquivo, cor in [("lstm.pt", "#f97316"), ("transformer.pt", "#8b5cf6")]:   # laranja, roxo
     model, ckpt = load_model(ROOT / "pesos" / arquivo)
     MODELOS.append({"nome": NOMES.get(ckpt["tipo"], ckpt["tipo"]), "model": model, "ckpt": ckpt, "cor": cor})
 
@@ -294,13 +294,15 @@ def on_frame(frame_rgb, session):
 
 
 def on_video(path):
-    """Passa o vídeo inteiro pela mesma janela deslizante e lista os comandos reconhecidos."""
+    """Passa o vídeo inteiro pela mesma janela deslizante e lista os comandos de cada modelo."""
     if path is None:
         return None, ""
     cap = cv2.VideoCapture(path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     extractor, buffer, limiter = LandmarkExtractor(), TimedWindow(CKPT["T"]), FrameRateLimiter(20)
-    history, timeline, all_probs = deque(maxlen=SUAVIZACAO), [], []
+    history = [deque(maxlen=SUAVIZACAO) for _ in MODELOS]
+    all_probs = [[] for _ in MODELOS]
+    timeline = []
     i = 0
     try:
         while True:
@@ -313,26 +315,35 @@ def on_video(path):
                 continue
             buffer.add(t_ms, extractor(frame, t_ms))
             if buffer.ready():
-                history.append(predict(buffer.window()))
-                probs = np.mean(history, axis=0)
-                all_probs.append(probs)
-                timeline.append((t_ms / 1000, decide(probs)[0]))
+                window = buffer.window()   # a mesma janela para os dois modelos
+                comandos = []
+                for m, h, todas in zip(MODELOS, history, all_probs):
+                    h.append(predict(window, m["model"], m["ckpt"]))
+                    probs = np.mean(h, axis=0)
+                    todas.append(probs)
+                    comandos.append(decide(probs)[0])
+                timeline.append((t_ms / 1000, tuple(comandos)))
     finally:
         cap.release()
         extractor.close()
     if not timeline:
         return None, "O vídeo é curto demais: precisa de pelo menos 2 s."
 
-    # junta os trechos seguidos com o mesmo comando
+    # junta os trechos seguidos em que os comandos dos dois modelos não mudam
     trechos = []
-    for t, comando in timeline:
-        if trechos and trechos[-1][2] == comando:
+    for t, comandos in timeline:
+        if trechos and trechos[-1][2] == comandos:
             trechos[-1][1] = t
         else:
-            trechos.append([t, t, comando])
-    linhas = ["| de | até | comando |", "|---|---|---|"]
-    linhas += [f"| {a:.1f} s | {b:.1f} s | {c} |" for a, b, c in trechos]
-    return bars_html(np.mean(all_probs, axis=0)), "\n".join(linhas)
+            trechos.append([t, t, comandos])
+    nomes = " | ".join(m["nome"] for m in MODELOS)
+    linhas = [f"| de | até | {nomes} |", "|---|---|" + "---|" * len(MODELOS)]
+    linhas += [f"| {a:.1f} s | {b:.1f} s | {' | '.join(c)} |" for a, b, c in trechos]
+    media = "".join(
+        f'<div style="color:{m["cor"]};font-weight:700;margin:8px 0 4px">{m["nome"]} (média do vídeo)</div>'
+        + bars_html(np.mean(todas, axis=0))
+        for m, todas in zip(MODELOS, all_probs))
+    return media, "\n".join(linhas)
 
 
 with gr.Blocks(title="Balizador de aeronaves") as demo:
@@ -362,7 +373,7 @@ with gr.Blocks(title="Balizador de aeronaves") as demo:
         webcam.stream(on_frame, [webcam, session], [annotated, status, session, *bars],
                       stream_every=0.05, time_limit=None, show_progress="hidden")
     with gr.Tab("Enviar vídeo"):
-        gr.Markdown(f"Usa só o modelo **{MODELOS[0]['nome']}**.")
+        gr.Markdown("Usa os dois modelos, com a mesma janela deslizante da webcam.")
         video = gr.Video(sources=["upload"], label="Vídeo (sem espelho)")
         video_probs = gr.HTML()
         video_timeline = gr.Markdown()
