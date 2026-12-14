@@ -86,15 +86,26 @@ def load_model(path):
     return model.eval(), ckpt
 
 
-MODEL, CKPT = load_model(PESOS)
+NOMES = {"lstm": "LSTM", "transformer": "Transformer", "gru": "GRU", "mlp": "MLP"}
+
+# os dois modelos comparados na interface: recebem a mesma janela, cada um com sua cor
+MODELOS = []
+for arquivo, cor in [("final.pt", "#f97316"), ("transformer.pt", "#8b5cf6")]:   # laranja, roxo
+    model, ckpt = load_model(ROOT / "pesos" / arquivo)
+    MODELOS.append({"nome": NOMES.get(ckpt["tipo"], ckpt["tipo"]), "model": model, "ckpt": ckpt, "cor": cor})
+
+MODEL, CKPT = MODELOS[0]["model"], MODELOS[0]["ckpt"]
 CLASSES = CKPT["classes"]
+assert all(m["ckpt"]["classes"] == CLASSES and m["ckpt"]["T"] == CKPT["T"] for m in MODELOS), \
+    "os modelos precisam ter as mesmas classes e o mesmo T"
 
 
-def predict(window):
-    """Janela [T, 150] do SequenceBuffer -> probabilidades [num_classes]."""
-    x = (torch.from_numpy(window) - CKPT["mean"]) / CKPT["std"]
+def predict(window, model=None, ckpt=None):
+    """Janela [T, 150] -> probabilidades [num_classes], com a padronização do treino de cada modelo."""
+    model, ckpt = model or MODEL, ckpt or CKPT
+    x = (torch.from_numpy(window) - ckpt["mean"]) / ckpt["std"]
     with torch.no_grad():
-        return MODEL(x[None].float()).softmax(-1)[0].numpy()
+        return model(x[None].float()).softmax(-1)[0].numpy()
 
 
 class TimedWindow:
@@ -162,7 +173,7 @@ GIFS = ROOT / "app" / "gifs"   # gerados por scripts/gera_gifs.py
 
 
 def gif_html(classe):
-    """Parte fixa do cartão: o GIF do gesto e o nome. Desenhada uma vez, pro GIF não reiniciar."""
+    """Parte fixa do cartão: o nome e o GIF do gesto. Desenhada uma vez, pro GIF não reiniciar."""
     path = GIFS / f"{classe.lower().replace(' ', '_')}.gif"
     if classe == "neutro" or not path.exists():
         imagem = ('<div style="aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;'
@@ -171,25 +182,51 @@ def gif_html(classe):
     else:
         b64 = base64.b64encode(path.read_bytes()).decode()
         imagem = f'<img src="data:image/gif;base64,{b64}" style="width:100%;border-radius:6px;display:block">'
-    return f'{imagem}<div style="text-align:center;font-weight:600;margin-top:4px">{COMANDOS[classe]}</div>'
+    return f'<div style="text-align:center;font-weight:600;margin-bottom:4px">{COMANDOS[classe]}</div>{imagem}'
 
 
-def card_bar_html(p, destaque):
-    """Parte que muda a cada quadro: a barra de probabilidade, verde no gesto reconhecido."""
-    cor = "#16a34a" if destaque else "#94a3b8"
-    return (f'<div style="border-radius:6px;padding:4px 6px;{"background:#dcfce7;" if destaque else ""}">'
-            f'<div style="text-align:center;font-size:14px;{"font-weight:700;" if destaque else ""}">{p:.0%}</div>'
-            f'<div style="background:#e2e8f0;border-radius:4px;height:8px">'
-            f'<div style="background:{cor};width:{p * 100:.0f}%;height:8px;border-radius:4px"></div></div></div>')
+def card_bars_html(k, probs_por_modelo, escolhas):
+    """Parte que muda a cada quadro: as barras dos modelos, sobrepostas em cima do GIF.
+
+    Cada modelo tem sua cor. A classe `escolhido-<i>` marca o cartão escolhido pelo modelo i;
+    o CSS (CARD_CSS) usa isso pra desenhar o contorno do cartão na cor do modelo.
+    """
+    barras, textos, marcas = [], [], []
+    for i, (m, probs) in enumerate(zip(MODELOS, probs_por_modelo)):
+        p = probs[k]
+        barras.append(f'<div style="position:absolute;left:0;top:0;bottom:0;width:{p * 100:.0f}%;'
+                      f'background:{m["cor"]};opacity:0.7;border-radius:4px"></div>')
+        textos.append(f'<span style="color:{m["cor"]}">{p:.0%}</span>')
+        if escolhas[i] == k:
+            marcas.append(f'<span class="escolhido-{i}"></span>')
+    return (f'{"".join(marcas)}<div style="background:rgba(255,255,255,0.85);border-radius:0 0 6px 6px;'
+            f'padding:3px 5px">'
+            f'<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700">'
+            f'{"".join(textos)}</div>'
+            f'<div style="position:relative;height:10px;background:#e2e8f0;border-radius:4px">{"".join(barras)}</div>'
+            f'</div>')
 
 
-def cards_update(probs):
-    """Uma barra por classe; destaca o comando decidido (nenhum destaque se o modelo não tiver certeza)."""
-    if probs is None:
+def cards_update(probs_por_modelo):
+    """Um conjunto de barras por cartão; marca o comando decidido por cada modelo (nenhum se não tiver certeza)."""
+    if probs_por_modelo is None:
         return [""] * len(CLASSES)
-    comando, top = decide(probs)
-    return [card_bar_html(p, k == top and (comando != COMANDOS["neutro"] or CLASSES[k] == "neutro"))
-            for k, p in enumerate(probs)]
+    escolhas = []
+    for probs in probs_por_modelo:
+        comando, top = decide(probs)
+        escolhas.append(top if comando != COMANDOS["neutro"] else NEUTRO_IDX)
+    return [card_bars_html(k, probs_por_modelo, escolhas) for k in range(len(CLASSES))]
+
+
+NEUTRO_IDX = CLASSES.index("neutro")
+
+# barras em cima da parte de baixo do GIF, e contorno do cartão na cor de cada modelo
+CARD_CSS = f"""
+.barras {{ margin-top: -42px !important; position: relative; z-index: 5; pointer-events: none; }}
+.card {{ border-radius: 8px; }}
+.card:has(.escolhido-0) {{ box-shadow: 0 0 0 3px {MODELOS[0]["cor"]}; }}
+.card:has(.escolhido-1) {{ outline: 3px solid {MODELOS[1]["cor"]}; outline-offset: 5px; }}
+"""
 
 
 def draw_points(frame_bgr, points):
@@ -209,7 +246,7 @@ class Session:
         self.extractor = LandmarkExtractor()
         self.window = TimedWindow(CKPT["T"])
         self.limiter = FrameRateLimiter(20)
-        self.history = deque(maxlen=SUAVIZACAO)
+        self.history = [deque(maxlen=SUAVIZACAO) for _ in MODELOS]   # uma suavização por modelo
         self.start = time.monotonic()
         self.points = None
         self.arrivals = deque(maxlen=20)      # horário de chegada dos quadros, pra medir quadros/s
@@ -232,7 +269,9 @@ def on_frame(frame_rgb, session):
         session.mediapipe_ms.append((time.perf_counter() - t0) * 1000)
         session.window.add(t_ms, session.points)
         if session.window.ready():
-            session.history.append(predict(session.window.window()))
+            window = session.window.window()   # a mesma janela para os dois modelos
+            for m, history in zip(MODELOS, session.history):
+                history.append(predict(window, m["model"], m["ckpt"]))
 
     draw_points(frame_bgr, session.points)
     view = cv2.cvtColor(cv2.flip(frame_bgr, 1), cv2.COLOR_BGR2RGB)   # de volta ao espelho, só pra tela
@@ -240,13 +279,18 @@ def on_frame(frame_rgb, session):
     a = session.arrivals
     fps = (len(a) - 1) * 1000 / (a[-1] - a[0]) if len(a) > 1 and a[-1] > a[0] else 0
     h, w = frame_rgb.shape[:2]
-    medidas = (f"chegam {fps:.0f} quadros/s (o modelo foi treinado a 20) · "
-               f"MediaPipe {np.mean(session.mediapipe_ms):.0f} ms/quadro · webcam {w}×{h}")
-    if not session.history:
-        return view, f"### Preparando: {session.window.seconds():.1f} de 2,0 s\n{medidas}", session, *cards_update(None)
-    probs = np.mean(session.history, axis=0)
-    comando, _ = decide(probs)
-    return view, f"## {comando}\n{medidas}", session, *cards_update(probs)
+    medidas = (f'<div style="color:#64748b;font-size:14px">chegam {fps:.0f} quadros/s (os modelos foram '
+               f'treinados a 20) · MediaPipe {np.mean(session.mediapipe_ms):.0f} ms/quadro · webcam {w}×{h}</div>')
+    if not session.history[0]:
+        status = (f'<div style="font-size:22px;font-weight:600">Preparando: '
+                  f'{session.window.seconds():.1f} de 2,0 s</div>{medidas}')
+        return view, status, session, *cards_update(None)
+    probs_por_modelo = [np.mean(h, axis=0) for h in session.history]
+    comandos = "".join(
+        f'<div style="color:{m["cor"]};font-size:26px;font-weight:700">{m["nome"]}: {decide(p)[0]}</div>'
+        for m, p in zip(MODELOS, probs_por_modelo))
+    status = f'<div style="display:flex;gap:40px;flex-wrap:wrap">{comandos}</div>{medidas}'
+    return view, status, session, *cards_update(probs_por_modelo)
 
 
 def on_video(path):
@@ -294,7 +338,9 @@ def on_video(path):
 with gr.Blocks(title="Balizador de aeronaves") as demo:
     gr.Markdown(
         "# Reconhecimento de sinais de balizamento\n"
-        f"Modelo: **{CKPT['tipo'].upper()}**, janela de {CKPT['T']} quadros (2 s a 20 FPS). "
+        f"Modelos: **<span style='color:{MODELOS[0]['cor']}'>{MODELOS[0]['nome']}</span>** e "
+        f"**<span style='color:{MODELOS[1]['cor']}'>{MODELOS[1]['nome']}</span>**, a mesma janela de "
+        f"{CKPT['T']} quadros (2 s a 20 FPS) para os dois. "
         "Fique de corpo inteiro, da cintura para cima, com os braços visíveis."
     )
     with gr.Tab("Webcam ao vivo"):
@@ -305,17 +351,18 @@ with gr.Blocks(title="Balizador de aeronaves") as demo:
                                   "video": {"width": {"ideal": 640}, "height": {"ideal": 480}}}))
             # JPEG: o padrão (WebP) leva ~90 ms por quadro pra codificar; o JPEG, ~4 ms
             annotated = gr.Image(label="Pontos do MediaPipe", format="jpeg")
-        status = gr.Markdown()
-        # colinha: um cartão por classe, com o GIF (fixo) e a barra de probabilidade (atualizada)
+        status = gr.HTML()
+        # colinha: um cartão por classe, com o GIF (fixo) e as barras dos modelos por cima (atualizadas)
         bars = []
         with gr.Row(equal_height=True):
             for classe in CLASSES:
-                with gr.Column(min_width=110):
-                    gr.HTML(gif_html(classe))
-                    bars.append(gr.HTML())
+                with gr.Column(min_width=110, elem_classes="card"):
+                    gr.HTML(gif_html(classe), padding=False)
+                    bars.append(gr.HTML(padding=False, elem_classes="barras"))
         webcam.stream(on_frame, [webcam, session], [annotated, status, session, *bars],
                       stream_every=0.05, time_limit=None, show_progress="hidden")
     with gr.Tab("Enviar vídeo"):
+        gr.Markdown(f"Usa só o modelo **{MODELOS[0]['nome']}**.")
         video = gr.Video(sources=["upload"], label="Vídeo (sem espelho)")
         video_probs = gr.HTML()
         video_timeline = gr.Markdown()
@@ -323,4 +370,4 @@ with gr.Blocks(title="Balizador de aeronaves") as demo:
 
 
 if __name__ == "__main__":
-    demo.launch()
+    demo.launch(css=CARD_CSS)
