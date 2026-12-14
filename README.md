@@ -55,6 +55,19 @@ O passo a passo, com os gráficos, está nas seções 1 a 3 do `notebooks/projet
 
 Funciona em macOS (Apple Silicon), Windows e Linux. O ambiente é gerenciado pelo [uv](https://docs.astral.sh/uv/), que instala o Python 3.12 e as versões exatas das bibliotecas (`uv.lock`).
 
+### Jeito rápido: só a interface
+
+Os pesos dos modelos treinados já estão no repositório (`pesos/`), então dá pra abrir a interface sem baixar o dataset nem rodar o notebook. Com o uv instalado (passo 1 abaixo):
+
+```bash
+git clone https://github.com/lucasgabrielcastro/aircraft-marshalling-recognition.git
+cd aircraft-marshalling-recognition
+git switch feat/interface
+uv run python app/app.py
+```
+
+O `uv run` cria o ambiente sozinho na primeira vez. Na primeira execução, o app também baixa os modelos do MediaPipe (precisa de internet). Depois, abra **http://127.0.0.1:7860** (detalhes no passo 5).
+
 ### 1. Instalar o uv
 
 - macOS e Linux:
@@ -92,8 +105,38 @@ uv run python scripts/extract_landmarks.py --workers 8
 
 Salva um `.npy` por vídeo em `data/landmarks/`. O notebook roda esses dois scripts sozinho se faltar algum arquivo, e monta o `data/dataset.npz` a partir deles.
 
-### 4. Abrir o notebook
+### 4. Rodar o notebook (dataset e treino)
 
 ```bash
 uv run jupyter lab
+```
+
+Abra `notebooks/projeto.ipynb` e rode todas as células (*Run → Run All Cells*). O notebook extrai os pontos (se ainda não foram extraídos), monta o `data/dataset.npz`, treina e compara os modelos e salva os pesos em `pesos/`. Os pesos do MLP, da GRU e da LSTM vão para `pesos/mlp.pt`, `gru.pt` e `lstm.pt`, e o modelo final escolhido pelo notebook (hoje o Transformer) vai para `pesos/final.pt`. Num MacBook com Apple Silicon, o notebook inteiro leva uns 20 minutos.
+
+### 5. Abrir a interface
+
+Compara dois modelos ao vivo: a LSTM (`pesos/lstm.pt`, em laranja) e o Transformer (`pesos/transformer.pt`, em roxo). Os dois arquivos já estão no repositório. Depois de rodar o notebook, o `lstm.pt` é o do seu treino; o notebook não grava um `transformer.pt` separado, mas o Transformer treinado fica no `final.pt`, e dá pra copiar esse arquivo por cima do `transformer.pt`.
+
+```bash
+uv run python app/app.py
+```
+
+Abra **http://127.0.0.1:7860** no navegador e permita o acesso à câmera. No macOS, na primeira vez, o sistema pede permissão de câmera para o terminal ou o VS Code.
+
+- **Webcam ao vivo:** clique para começar a gravar. A tela mostra a webcam e os pontos do MediaPipe lado a lado, o comando reconhecido por cada modelo e, embaixo, um cartão por gesto com uma animação de como fazer o gesto e as barras de probabilidade dos dois modelos sobrepostas (laranja = LSTM, roxo = Transformer). O cartão escolhido por cada modelo ganha um contorno na cor dele.
+- **Enviar vídeo:** envie um vídeo (sem espelho) e clique em *Reconhecer*. Sai a lista de trechos com o comando reconhecido por cada modelo em cada um.
+
+Para reconhecer bem:
+
+- fique a uns 2 metros da câmera, da cintura para cima, com os dois braços inteiros na imagem;
+- repita o gesto de forma contínua por alguns segundos, no ritmo das animações (os modelos olham os últimos 2 s);
+- a tela é espelhada como um espelho, mas os modelos recebem a imagem sem espelho, como no NATOPS: faça o gesto como ele aparece na animação;
+- abaixo de 60% de confiança, ou com a pessoa parada, a interface mostra "Nenhum comando";
+- a linha embaixo dos comandos mostra quantos quadros por segundo chegam aos modelos (eles foram treinados a 20).
+
+### Outros scripts
+
+```bash
+uv run python scripts/testa_features.py   # confere que a interface monta a mesma janela que o dataset
+uv run python scripts/gera_gifs.py        # gera de novo as animações dos gestos em app/gifs/
 ```
